@@ -109,7 +109,7 @@ class TunnelDock {
 
     // Collect active hostnames from running containers
     for (const container of containers) {
-      const { config } = await this.dockerService.shouldManageTunnel(container);
+      const { config } = await this.dockerService.shouldManageTunnel(container, undefined, false);
       if (config) {
         activeHostnames.add(config.hostname);
       }
