@@ -1,0 +1,13 @@
+diff --git a/src/services/docker.ts b/src/services/docker.ts
+index 2d2f540..9f0da0f 100644
+--- a/src/services/docker.ts
++++ b/src/services/docker.ts
+@@ -121,7 +121,7 @@ export class DockerService {
+     const protocol = config.service?.protocol || 'http';
+     const path = config.service?.path || '';
+ 
+-    let service = `${protocol}://localhost:${port}`;
++    let service = `${protocol}://${containerName}:${port}`;
+     if (path) {
+       service += path.startsWith('/') ? path : `/${path}`;
+     }
