@@ -13,10 +13,35 @@ TunnelDock automatically manages Cloudflare Tunnel configurations for Docker con
 
 - Docker and Docker Compose
 - A Cloudflare account with:
-  - API token
+  - API token (see [Required API Token Permissions](#required-api-token-permissions) below)
   - Account ID
   - Zone ID
-  - Cloudflare Tunnel already created
+  - Cloudflare Tunnel already created, remotely-managed (i.e. configured
+    via the Cloudflare dashboard/API, not a local `config.yml`) -- this
+    tool updates the tunnel's ingress configuration through the API, so
+    a locally-managed `cloudflared` instance will not pick up the changes
+
+### Required API Token Permissions
+
+TunnelDock's Cloudflare API calls (see `src/services/cloudflare.ts`)
+need a custom API token with the following permissions:
+
+| Scope   | Permission              | Why it's needed |
+|---------|--------------------------|------------------|
+| Account | Account Settings: Read   | `initialize()` validates the account via `accounts.get()` on startup |
+| Zone    | Zone: Read               | `initialize()` fetches the zone (for the domain name) via `zones.get()` |
+| Zone    | DNS: Edit                | `manageDNSRecord()` / `deleteTunnelConfig()` create, update and delete CNAME records |
+| Account | Cloudflare Tunnel: Edit  | `updateTunnelConfig()` / `deleteTunnelConfig()` read and write the tunnel's ingress configuration (in newer Cloudflare dashboards this permission may be labeled "Cloudflare One Connector: cloudflared") |
+
+When creating the token (My Profile → API Tokens → Create Token →
+Custom Token), scope **Zone** resources to the specific zone(s) you'll
+be managing, and **Account** resources to your account -- there's no
+need to grant "All zones" or account-wide edit access.
+
+A token missing any of the above will typically fail on startup with a
+`403 Unauthorized to access requested resource` (Cloudflare error code
+`9109`) during the `initialize()` step, since the account/zone/tunnel
+checks run before any DNS or ingress operations.
 
 ## Setup Instructions
 
