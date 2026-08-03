@@ -121,7 +121,7 @@ export class DockerService {
     const protocol = config.service?.protocol || 'http';
     const path = config.service?.path || '';
 
-    let service = `${protocol}://localhost:${port}`;
+    let service = `${protocol}://${containerName}:${port}`;
     if (path) {
       service += path.startsWith('/') ? path : `/${path}`;
     }
