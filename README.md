@@ -8,6 +8,7 @@ TunnelDock automatically manages Cloudflare Tunnel configurations for Docker con
 - DNS record management via Cloudflare API
 - Container state monitoring
 - Configurable via Docker labels
+- Every published hostname is protected by Cloudflare Access by default
 
 ## Prerequisites
 
@@ -31,6 +32,7 @@ need a custom API token with the following permissions:
 | Account | Account Settings: Read   | `initialize()` validates the account via `accounts.get()` on startup |
 | Zone    | Zone: Read               | `initialize()` fetches the zone (for the domain name) via `zones.get()` |
 | Zone    | DNS: Edit                | `manageDNSRecord()` / `deleteTunnelConfig()` create, update and delete CNAME records |
+| Account | Access: Apps and Policies: Edit | `ensureAccessApp()` / `deleteAccessApp()` list, create, update and delete Access applications (only needed while Access is enabled) |
 | Account | Cloudflare Tunnel: Edit  | `updateTunnelConfig()` / `deleteTunnelConfig()` read and write the tunnel's ingress configuration (in newer Cloudflare dashboards this permission may be labeled "Cloudflare One Connector: cloudflared") |
 
 When creating the token (My Profile → API Tokens → Create Token →
@@ -83,6 +85,12 @@ Optional:
 - `TUNNELDOCK_WATCH_INTERVAL`: Container watch interval in milliseconds (default: 1000)
 - `LOG_LEVEL`: Log level (default: 'info')
 
+Cloudflare Access (optional, but on by default):
+- `TUNNELDOCK_ACCESS_DEFAULT`: Protect every published container with Cloudflare Access unless it opts out (default: `true`)
+- `CF_ACCESS_POLICY_IDS`: Comma-separated IDs of existing reusable Access policies to attach to each Access application. Without it (and without the `tunneldock.access.policies` label) a container with Access enabled is **not published at all**.
+- `CF_ACCESS_SESSION_DURATION`: Access session duration (default: `24h`)
+- `CF_ACCESS_TEAM_NAME`: Your Zero Trust team name (`<team>` in `<team>.cloudflareaccess.com`). If set, the ingress rule also gets `originRequest.access` so cloudflared itself rejects requests without a valid Access token.
+
 ## Configuration
 
 TunnelDock is configured via Docker labels. The following labels are supported:
@@ -105,6 +113,20 @@ TunnelDock is configured via Docker labels. The following labels are supported:
   - `tunneldock.originRequest.httpHostHeader`: Custom host header
   - `tunneldock.originRequest.originServerName`: Origin server name
   - `tunneldock.originRequest.proxyType`: Proxy type (empty for regular proxy, "socks" for SOCKS5)
+
+### Cloudflare Access
+
+For every published hostname TunnelDock creates a self-hosted Access application (named after the container) with the configured policies:
+
+- `tunneldock.access.enabled`: `false` to publish this container without Access (default: `TUNNELDOCK_ACCESS_DEFAULT`)
+- `tunneldock.access.policies`: Comma-separated reusable policy IDs, overrides `CF_ACCESS_POLICY_IDS`
+- `tunneldock.access.name`: Name of the Access application (default: container name)
+- `tunneldock.access.sessionDuration`: Overrides `CF_ACCESS_SESSION_DURATION`
+
+Behaviour:
+- **Fail closed:** the Access application is created first, then the ingress rule and DNS record. If the Access application can't be created, the container is not published.
+- When a container stops, its DNS record and ingress rule are removed first, then its Access application.
+- If a hostname is already protected by an Access application TunnelDock did not create, that application is left untouched; TunnelDock only reads its audience tag. TunnelDock remembers the applications it created in `data/tunneldock.json`. If that file is lost, its own applications look foreign and have to be deleted manually.
 
 Example container labels:
 ```yaml

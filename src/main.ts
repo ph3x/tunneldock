@@ -1,5 +1,5 @@
 import { DockerService } from "./services/docker";
-import { CloudflareService } from "./services/cloudflare";
+import { AccessAppResult, CloudflareService } from "./services/cloudflare";
 import { DataService } from "./services/data";
 import { CustomContainerInfo } from "./types";
 import { logger } from "./utils/logger";
@@ -38,10 +38,21 @@ class TunnelDock {
       process.exit(1);
     }
 
+    const accessDefault =
+      (process.env.TUNNELDOCK_ACCESS_DEFAULT || "true").toLowerCase() !==
+      "false";
+    if (accessDefault && !process.env.CF_ACCESS_POLICY_IDS) {
+      logger.warn(
+        "Cloudflare Access is on by default but CF_ACCESS_POLICY_IDS is empty: containers without tunneldock.access.policies will NOT be published"
+      );
+    }
+
     // Log optional configurations
     logger.info(
       {
         watchInterval: this.watchInterval,
+        accessDefault,
+        accessTeamNameSet: Boolean(process.env.CF_ACCESS_TEAM_NAME),
       },
       "Optional configurations loaded"
     );
@@ -61,12 +72,64 @@ class TunnelDock {
       );
 
       try {
-        // First update tunnel config
+        const previousRecord = this.dataService.loadData().tunnels[
+          config.hostname
+        ];
+        const knownAppId = previousRecord?.accessOwned
+          ? previousRecord.accessAppId
+          : undefined;
+
+        // 1. Access app first (fail closed): if this throws, no ingress rule
+        //    or DNS record is created for the hostname.
+        let accessApp: AccessAppResult | undefined;
+        let originRequest = config.originRequest;
+        if (config.access.enabled) {
+          accessApp = await this.cloudflareService.ensureAccessApp(
+            config.hostname,
+            config.access,
+            knownAppId
+          );
+          this.dataService.updateTunnelData(config.hostname, {
+            hostname: config.hostname,
+            tunnelId: this.tunnelId,
+            service: config.service,
+            configStatus: previousRecord?.configStatus || "access-ready",
+            accessAppId: accessApp.appId,
+            accessAud: accessApp.aud,
+            accessOwned: accessApp.owned,
+          });
+
+          const teamName = process.env.CF_ACCESS_TEAM_NAME;
+          if (teamName) {
+            originRequest = {
+              ...originRequest,
+              access: { required: true, teamName, audTag: [accessApp.aud] },
+            };
+          } else {
+            logger.warn(
+              { hostname: config.hostname },
+              "CF_ACCESS_TEAM_NAME not set, cloudflared will not validate Access tokens (Access app still protects the hostname)"
+            );
+          }
+        } else {
+          logger.warn(
+            { hostname: config.hostname },
+            "Cloudflare Access disabled for this container, publishing without Access"
+          );
+        }
+
+        // 2. Ingress rule
         await this.cloudflareService.updateTunnelConfig(this.tunnelId, {
           hostname: config.hostname,
           service: config.service,
-          originRequest: config.originRequest,
+          originRequest,
         });
+
+        const accessFields = {
+          accessAppId: accessApp?.appId,
+          accessAud: accessApp?.aud,
+          accessOwned: accessApp?.owned,
+        };
 
         // Update tunnel data with config status
         this.dataService.updateTunnelData(config.hostname, {
@@ -74,9 +137,10 @@ class TunnelDock {
           tunnelId: this.tunnelId,
           service: config.service,
           configStatus: "updated",
+          ...accessFields,
         });
 
-        // Then handle DNS
+        // 3. DNS
         const dnsStatus = await this.cloudflareService.manageDNSRecord(
           config.hostname,
           this.tunnelId
@@ -89,7 +153,24 @@ class TunnelDock {
           service: config.service,
           configStatus: "updated",
           dnsStatus: dnsStatus,
+          ...accessFields,
         });
+
+        // Access was switched off for this container: remove the app we
+        // created earlier, now that the ingress rule no longer references it.
+        if (!config.access.enabled && knownAppId) {
+          try {
+            await this.cloudflareService.deleteAccessApp(
+              knownAppId,
+              config.hostname
+            );
+          } catch (error) {
+            logger.error(
+              { err: error, hostname: config.hostname },
+              "Could not delete Access application after opt-out, delete it manually"
+            );
+          }
+        }
 
         logger.info({ hostname: config.hostname }, `Configuration completed`);
       } catch (error) {
@@ -126,11 +207,28 @@ class TunnelDock {
         "Cleaning up stale tunnel configuration and records"
       );
 
+      const record = currentData.tunnels[hostname];
       try {
-        await this.cloudflareService.deleteTunnelConfig(
-          hostname,
-          this.tunnelId
-        );
+        // Reverse order of creation: DNS + ingress first, Access app last,
+        // so the hostname is never reachable without Access.
+        if (record?.configStatus !== "deleted") {
+          await this.cloudflareService.deleteTunnelConfig(
+            hostname,
+            this.tunnelId
+          );
+          record.configStatus = "deleted";
+          this.dataService.saveData({
+            ...currentData,
+            timestamp: new Date().toISOString(),
+          });
+        }
+
+        if (record?.accessOwned && record.accessAppId) {
+          await this.cloudflareService.deleteAccessApp(
+            record.accessAppId,
+            hostname
+          );
+        }
 
         // Remove local records
         delete currentData.tunnels[hostname];

@@ -3,6 +3,7 @@ import {
   CustomContainerInfo, 
   DockerLabelConfig, 
   DockerTunnelConfig,
+  AccessConfig,
   dockerLabelConfigSchema,
   dockerTunnelConfigSchema,
   TunnelOriginRequest
@@ -14,7 +15,9 @@ export class DockerService {
   private domain: string;
 
   // Type-safe parser configuration
-  private static originRequestParsers: Record<keyof TunnelOriginRequest, (value: string) => any> = {
+  // `access` is managed by TunnelDock itself (Cloudflare Access) and can't be
+  // set through originRequest labels.
+  private static originRequestParsers: Record<Exclude<keyof TunnelOriginRequest, 'access'>, (value: string) => any> = {
     http2Origin: (value) => value.toLowerCase() === 'true',
     noTLSVerify: (value) => value.toLowerCase() === 'true',
     disableChunkedEncoding: (value) => value.toLowerCase() === 'true',
@@ -32,6 +35,37 @@ export class DockerService {
   constructor(domain: string) {
     this.docker = new Docker();
     this.domain = domain;
+  }
+
+  static splitList(value: string | undefined): string[] {
+    return (value || '')
+      .split(',')
+      .map((item) => item.trim())
+      .filter((item) => item.length > 0);
+  }
+
+  /**
+   * Resolve Cloudflare Access settings for a container: labels win over env
+   * defaults. Access is on unless TUNNELDOCK_ACCESS_DEFAULT=false or the
+   * container sets tunneldock.access.enabled=false.
+   */
+  private resolveAccessConfig(
+    labelConfig: DockerLabelConfig,
+    containerName: string
+  ): AccessConfig {
+    const defaultEnabled =
+      (process.env.TUNNELDOCK_ACCESS_DEFAULT || 'true').toLowerCase() !== 'false';
+    const access = labelConfig.access || {};
+    const labelPolicies = access.policies || [];
+    return {
+      enabled: access.enabled ?? defaultEnabled,
+      policyIds: labelPolicies.length > 0
+        ? labelPolicies
+        : DockerService.splitList(process.env.CF_ACCESS_POLICY_IDS),
+      name: access.name || containerName,
+      sessionDuration:
+        access.sessionDuration || process.env.CF_ACCESS_SESSION_DURATION || '24h',
+    };
   }
 
   async getContainerInfo(): Promise<CustomContainerInfo[]> {
@@ -78,11 +112,29 @@ export class DockerService {
           break;
         case 'originRequest':
           if (path.length < 3) continue;
-          const setting = path[2] as keyof TunnelOriginRequest;
+          const setting = path[2] as Exclude<keyof TunnelOriginRequest, 'access'>;
           const parser = DockerService.originRequestParsers[setting];
           
           if (parser && config.originRequest) {
             config.originRequest[setting] = parser(value);
+          }
+          break;
+        case 'access':
+          if (path.length < 3) continue;
+          if (!config.access) config.access = {};
+          switch (path[2]) {
+            case 'enabled':
+              config.access.enabled = value.toLowerCase() === 'true';
+              break;
+            case 'policies':
+              config.access.policies = DockerService.splitList(value);
+              break;
+            case 'name':
+              config.access.name = value;
+              break;
+            case 'sessionDuration':
+              config.access.sessionDuration = value;
+              break;
           }
           break;
       }
@@ -140,7 +192,8 @@ export class DockerService {
         hostname,
         port,
         service,
-        originRequest: config.originRequest
+        originRequest: config.originRequest,
+        access: this.resolveAccessConfig(config, containerName)
       });
 
       return {
