@@ -102,7 +102,7 @@ export class CloudflareService {
       if (records.result && records.result.length > 0) {
         const existingRecord = records.result[0];
         if (existingRecord.content !== target) {
-          logger.info({ hostname, target }, `Updating existing record`);
+          logger.info({ hostname }, `Updating existing record`);
           await this.cloudflare.dns.records.update(existingRecord.id, {
             zone_id: this.zoneId,
             content: target,
@@ -120,7 +120,7 @@ export class CloudflareService {
           );
         }
       } else {
-        logger.info({ hostname, target }, `Creating new record`);
+        logger.info({ hostname }, `Creating new record`);
         await this.cloudflare.dns.records.create({
           zone_id: this.zoneId,
           content: target,
@@ -144,7 +144,10 @@ export class CloudflareService {
     config: TunnelConfig
   ): Promise<void> {
     try {
-      logger.info({ tunnelId, config }, `Updating tunnel configuration`);
+      logger.info(
+        { hostname: config.hostname, service: config.service },
+        `Updating tunnel configuration`
+      );
 
       const currentConfig =
         await this.cloudflare.zeroTrust.tunnels.configurations.get(tunnelId, {
@@ -204,12 +207,12 @@ export class CloudflareService {
       );
 
       logger.info(
-        { tunnelId, hostname: config.hostname },
+        { hostname: config.hostname },
         `Successfully updated tunnel configuration`
       );
     } catch (error) {
       logger.error(
-        { err: error, tunnelId, config },
+        { err: error, hostname: config.hostname },
         `Error updating tunnel configuration`
       );
       throw error;
@@ -218,7 +221,7 @@ export class CloudflareService {
 
   async deleteTunnelConfig(hostname: string, tunnelId: string): Promise<void> {
     try {
-      logger.info({ hostname, tunnelId }, "Deleting tunnel configuration");
+      logger.info({ hostname }, "Deleting tunnel configuration");
 
       // First, find and remove the DNS record
       const records = await this.cloudflare.dns.records.list({
@@ -276,12 +279,12 @@ export class CloudflareService {
       );
 
       logger.info(
-        { hostname, tunnelId },
+        { hostname },
         "Successfully deleted tunnel configuration and DNS record"
       );
     } catch (error) {
       logger.error(
-        { err: error, hostname, tunnelId },
+        { err: error, hostname },
         "Error deleting tunnel configuration"
       );
       throw error;
@@ -346,6 +349,11 @@ export class CloudflareService {
       name: access.name,
       session_duration: access.sessionDuration,
       policies: access.policyIds,
+      // Setting allowed_idps turns "Accept all available identity
+      // providers" off and allows only these IdPs.
+      ...(access.allowedIdps.length > 0
+        ? { allowed_idps: access.allowedIdps }
+        : {}),
     };
 
     let app: any;
