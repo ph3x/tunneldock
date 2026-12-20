@@ -24,6 +24,13 @@ export const tunnelOriginRequestSchema = z.object({
   proxyType: z.string().optional(),
   tcpKeepAlive: z.number().optional(),
   tlsTimeout: z.number().optional(),
+  access: z
+    .object({
+      required: z.boolean().optional(),
+      teamName: z.string(),
+      audTag: z.array(z.string()),
+    })
+    .optional(),
 });
 
 // Base tunnel schema with common properties
@@ -59,6 +66,9 @@ export const tunnelUpdateSchema = baseTunnelSchema.extend({
   configStatus: z.string(),
   dnsStatus: z.string().optional(),
   originRequest: tunnelOriginRequestSchema.optional(),
+  accessAppId: z.string().optional(),
+  accessAud: z.string().optional(),
+  accessOwned: z.boolean().optional(),
 });
 
 // Domain record schema
@@ -74,6 +84,12 @@ const tunnelRecordSchema = baseTunnelRecordSchema.extend({
   tunnelId: z.string(),
   dnsStatus: z.string().optional(),
   configStatus: z.string(),
+  // Cloudflare Access application protecting this hostname. accessOwned is
+  // true only for apps TunnelDock created itself; only those are ever
+  // updated or deleted.
+  accessAppId: z.string().optional(),
+  accessAud: z.string().optional(),
+  accessOwned: z.boolean().optional(),
 });
 
 // Docker label configuration schemas
@@ -83,11 +99,27 @@ export const dockerServiceSchema = z.object({
   path: z.string().optional()
 });
 
+export const dockerAccessLabelSchema = z.object({
+  enabled: z.boolean().optional(),
+  policies: z.array(z.string()).optional(),
+  name: z.string().optional(),
+  sessionDuration: z.string().optional()
+});
+
 export const dockerLabelConfigSchema = z.object({
   hostname: z.string().optional(),
   assign: z.boolean().optional(),
   service: dockerServiceSchema.optional(),
-  originRequest: tunnelOriginRequestSchema.optional()
+  originRequest: tunnelOriginRequestSchema.optional(),
+  access: dockerAccessLabelSchema.optional()
+});
+
+// Resolved Cloudflare Access settings for one container (labels + env defaults)
+export const accessConfigSchema = z.object({
+  enabled: z.boolean(),
+  policyIds: z.array(z.string()),
+  name: z.string(),
+  sessionDuration: z.string()
 });
 
 export const dockerTunnelConfigSchema = z.object({
@@ -95,7 +127,8 @@ export const dockerTunnelConfigSchema = z.object({
   hostname: z.string(),
   port: z.number(),
   service: z.string(),
-  originRequest: tunnelOriginRequestSchema.optional()
+  originRequest: tunnelOriginRequestSchema.optional(),
+  access: accessConfigSchema
 });
 
 // Main data schema
@@ -117,3 +150,4 @@ export type TunnelUpdate = z.infer<typeof tunnelUpdateSchema>;
 export type DockerServiceConfig = z.infer<typeof dockerServiceSchema>;
 export type DockerLabelConfig = z.infer<typeof dockerLabelConfigSchema>;
 export type DockerTunnelConfig = z.infer<typeof dockerTunnelConfigSchema>;
+export type AccessConfig = z.infer<typeof accessConfigSchema>;

@@ -1,6 +1,15 @@
 import { default as Cloudflare } from "cloudflare";
 import { TunnelConfig } from "../types";
+import { AccessConfig } from "../schemas";
 import { logger } from "../utils/logger";
+
+export interface AccessAppResult {
+  appId: string;
+  aud: string;
+  // true if TunnelDock created/manages this app, false for a foreign app
+  // that already protects the hostname (never modified or deleted).
+  owned: boolean;
+}
 
 export class CloudflareService {
   private cloudflare: Cloudflare;
@@ -219,7 +228,6 @@ export class CloudflareService {
         },
         type: "CNAME",
       });
-      console.log(records);
       if (records.result && records.result.length > 0) {
         const record = records.result[0];
         await this.cloudflare.dns.records.delete(record.id, {
@@ -251,7 +259,8 @@ export class CloudflareService {
       const namedRules = ingressRules.filter((rule) => rule.hostname);
       const catchAll =
         ingressRules.find((rule) => !rule.hostname) ||
-        { service: "http_status:404" };
+        // The SDK types require hostname, but the API's catch-all has none.
+        ({ service: "http_status:404" } as (typeof ingressRules)[number]);
       ingressRules = [...namedRules, catchAll];
 
       const tunnelConfig = {
@@ -275,6 +284,106 @@ export class CloudflareService {
         { err: error, hostname, tunnelId },
         "Error deleting tunnel configuration"
       );
+      throw error;
+    }
+  }
+  /**
+   * Make sure a Cloudflare Access application (type self_hosted) protects
+   * the hostname. Called BEFORE the ingress rule and DNS record are created,
+   * so a hostname is never published without Access (fail closed).
+   *
+   * - An app TunnelDock created earlier (knownAppId) is updated in place.
+   * - A foreign app on the same hostname is left untouched; only its aud is
+   *   returned so the ingress rule can still validate Access tokens.
+   * - Otherwise a new app is created with the given reusable policy IDs.
+   */
+  async ensureAccessApp(
+    hostname: string,
+    access: AccessConfig,
+    knownAppId?: string
+  ): Promise<AccessAppResult> {
+    const existing: any[] = [];
+    for await (const app of this.cloudflare.zeroTrust.access.applications.list({
+      account_id: this.accountId,
+      domain: hostname,
+    })) {
+      const a = app as any;
+      const destinations: any[] = a.destinations || [];
+      if (
+        a.domain === hostname ||
+        destinations.some((d) => d?.uri === hostname)
+      ) {
+        existing.push(a);
+      }
+    }
+
+    const owned = knownAppId
+      ? existing.find((app) => app.id === knownAppId)
+      : undefined;
+    const foreign = existing.find((app) => app.id !== knownAppId);
+
+    if (!owned && foreign) {
+      logger.warn(
+        { hostname, appName: foreign.name },
+        "Hostname is already protected by an Access application not managed by TunnelDock, leaving it untouched"
+      );
+      if (!foreign.aud) {
+        throw new Error(`Foreign Access application for ${hostname} has no aud`);
+      }
+      return { appId: foreign.id, aud: foreign.aud, owned: false };
+    }
+
+    if (access.policyIds.length === 0) {
+      throw new Error(
+        "No Access policy configured (CF_ACCESS_POLICY_IDS or tunneldock.access.policies), refusing to publish without Access"
+      );
+    }
+
+    const params = {
+      account_id: this.accountId,
+      type: "self_hosted",
+      domain: hostname,
+      name: access.name,
+      session_duration: access.sessionDuration,
+      policies: access.policyIds,
+    };
+
+    let app: any;
+    if (owned) {
+      logger.info({ hostname, appName: access.name }, "Updating Access application");
+      app = await this.cloudflare.zeroTrust.access.applications.update(
+        owned.id,
+        params
+      );
+    } else {
+      logger.info({ hostname, appName: access.name }, "Creating Access application");
+      app = await this.cloudflare.zeroTrust.access.applications.create(params);
+    }
+
+    if (!app?.id || !app?.aud) {
+      throw new Error(`Access application for ${hostname} returned no id/aud`);
+    }
+    logger.info({ hostname, appName: access.name }, "Access application ready");
+    return { appId: app.id, aud: app.aud, owned: true };
+  }
+
+  /**
+   * Delete an Access application TunnelDock created. Must only be called
+   * AFTER the ingress rule and DNS record are gone. A missing app (404)
+   * counts as deleted.
+   */
+  async deleteAccessApp(appId: string, hostname: string): Promise<void> {
+    try {
+      await this.cloudflare.zeroTrust.access.applications.delete(appId, {
+        account_id: this.accountId,
+      });
+      logger.info({ hostname }, "Deleted Access application");
+    } catch (error: any) {
+      if (error?.status === 404) {
+        logger.info({ hostname }, "Access application already gone");
+        return;
+      }
+      logger.error({ err: error, hostname }, "Error deleting Access application");
       throw error;
     }
   }
