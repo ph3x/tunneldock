@@ -354,6 +354,8 @@ export class CloudflareService {
       ...(access.allowedIdps.length > 0
         ? { allowed_idps: access.allowedIdps }
         : {}),
+      // "Apply instant authentication": skip the IdP selection page.
+      auto_redirect_to_identity: access.instantAuth,
     };
 
     let app: any;

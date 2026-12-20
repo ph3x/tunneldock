@@ -51,13 +51,28 @@ export class DockerService {
    */
   private resolveAccessConfig(
     labelConfig: DockerLabelConfig,
-    containerName: string
+    containerName: string,
+    emitLogs: boolean
   ): AccessConfig {
     const defaultEnabled =
       (process.env.TUNNELDOCK_ACCESS_DEFAULT || 'true').toLowerCase() !== 'false';
     const access = labelConfig.access || {};
     const labelPolicies = access.policies || [];
     const labelIdps = access.idps || [];
+    const allowedIdps = labelIdps.length > 0
+      ? labelIdps
+      : DockerService.splitList(process.env.CF_ACCESS_ALLOWED_IDPS);
+    // Default: instant authentication on when exactly one IdP is allowed.
+    const envInstantAuth = process.env.CF_ACCESS_INSTANT_AUTH;
+    const wantInstantAuth =
+      access.instantAuth ??
+      (envInstantAuth ? envInstantAuth.toLowerCase() === 'true' : allowedIdps.length === 1);
+    if (emitLogs && wantInstantAuth && allowedIdps.length !== 1) {
+      logger.warn(
+        { containerName, allowedIdps: allowedIdps.length },
+        'Instant authentication needs exactly one allowed identity provider, disabling it'
+      );
+    }
     return {
       enabled: access.enabled ?? defaultEnabled,
       policyIds: labelPolicies.length > 0
@@ -66,9 +81,8 @@ export class DockerService {
       name: access.name || containerName,
       sessionDuration:
         access.sessionDuration || process.env.CF_ACCESS_SESSION_DURATION || '24h',
-      allowedIdps: labelIdps.length > 0
-        ? labelIdps
-        : DockerService.splitList(process.env.CF_ACCESS_ALLOWED_IDPS),
+      allowedIdps,
+      instantAuth: wantInstantAuth && allowedIdps.length === 1,
     };
   }
 
@@ -142,6 +156,9 @@ export class DockerService {
             case 'idps':
               config.access.idps = DockerService.splitList(value);
               break;
+            case 'instantAuth':
+              config.access.instantAuth = value.toLowerCase() === 'true';
+              break;
           }
           break;
       }
@@ -200,7 +217,7 @@ export class DockerService {
         port,
         service,
         originRequest: config.originRequest,
-        access: this.resolveAccessConfig(config, containerName)
+        access: this.resolveAccessConfig(config, containerName, emitLogs)
       });
 
       return {
