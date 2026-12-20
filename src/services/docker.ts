@@ -91,7 +91,11 @@ export class DockerService {
     return dockerLabelConfigSchema.parse(config);
   }
 
-  async shouldManageTunnel(container: CustomContainerInfo, previousState?: string): Promise<{
+  async shouldManageTunnel(
+    container: CustomContainerInfo,
+    previousState?: string,
+    emitLogs: boolean = true
+  ): Promise<{
     shouldManage: boolean;
     config?: DockerTunnelConfig;
   }> {
@@ -105,11 +109,11 @@ export class DockerService {
     const containerName = container.Names[0].replace("/", "");
     let hostname: string;
     
+    let domainWasAppended = false;
     if (config.hostname) {
       if (!config.hostname.endsWith(this.domain)) {
         hostname = `${config.hostname}.${this.domain}`;
-        logger.warn({ originalHostname: config.hostname, newHostname: hostname }, 
-          'Custom hostname did not include domain, appending domain');
+        domainWasAppended = true;
       } else {
         hostname = config.hostname;
       }
@@ -127,6 +131,10 @@ export class DockerService {
     }
 
     if (previousState !== container.State && container.State === "running") {
+      if (domainWasAppended && emitLogs) {
+        logger.warn({ originalHostname: config.hostname, newHostname: hostname },
+          'Custom hostname did not include domain, appending domain');
+      }
       const tunnelConfig = dockerTunnelConfigSchema.parse({
         containerName,
         hostname,
