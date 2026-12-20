@@ -241,10 +241,18 @@ export class CloudflareService {
       // Filter out the rule for this hostname
       ingressRules = ingressRules.filter((rule) => rule.hostname !== hostname);
 
-      // Make sure we still have the catch-all rule
-      if (!ingressRules.find((rule) => rule.hostname === "*")) {
-        ingressRules.push({ service: "http_status:404", hostname: "*" });
-      }
+      // Cloudflare represents the catch-all rule with an empty/missing
+      // hostname, never "*". Separate it out and make sure it's always
+      // last, regardless of where it appeared in the array returned by
+      // the API -- otherwise a stray "*" catch-all gets appended after
+      // the real one, leaving the real catch-all in a non-last position,
+      // which the API rejects (400 "will match every hostname, meaning
+      // the rules which follow it will never be triggered").
+      const namedRules = ingressRules.filter((rule) => rule.hostname);
+      const catchAll =
+        ingressRules.find((rule) => !rule.hostname) ||
+        { service: "http_status:404" };
+      ingressRules = [...namedRules, catchAll];
 
       const tunnelConfig = {
         account_id: this.accountId,
