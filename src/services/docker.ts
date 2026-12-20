@@ -57,6 +57,7 @@ export class DockerService {
       (process.env.TUNNELDOCK_ACCESS_DEFAULT || 'true').toLowerCase() !== 'false';
     const access = labelConfig.access || {};
     const labelPolicies = access.policies || [];
+    const labelIdps = access.idps || [];
     return {
       enabled: access.enabled ?? defaultEnabled,
       policyIds: labelPolicies.length > 0
@@ -65,6 +66,9 @@ export class DockerService {
       name: access.name || containerName,
       sessionDuration:
         access.sessionDuration || process.env.CF_ACCESS_SESSION_DURATION || '24h',
+      allowedIdps: labelIdps.length > 0
+        ? labelIdps
+        : DockerService.splitList(process.env.CF_ACCESS_ALLOWED_IDPS),
     };
   }
 
@@ -134,6 +138,9 @@ export class DockerService {
               break;
             case 'sessionDuration':
               config.access.sessionDuration = value;
+              break;
+            case 'idps':
+              config.access.idps = DockerService.splitList(value);
               break;
           }
           break;

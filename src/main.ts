@@ -67,7 +67,13 @@ class TunnelDock {
 
     if (shouldManage && config) {
       logger.info(
-        { containerName: config.containerName, state: container.State, config },
+        {
+          containerName: config.containerName,
+          state: container.State,
+          hostname: config.hostname,
+          service: config.service,
+          accessEnabled: config.access.enabled,
+        },
         `Container state change detected`
       );
 

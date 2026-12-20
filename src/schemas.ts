@@ -103,7 +103,8 @@ export const dockerAccessLabelSchema = z.object({
   enabled: z.boolean().optional(),
   policies: z.array(z.string()).optional(),
   name: z.string().optional(),
-  sessionDuration: z.string().optional()
+  sessionDuration: z.string().optional(),
+  idps: z.array(z.string()).optional()
 });
 
 export const dockerLabelConfigSchema = z.object({
@@ -119,7 +120,9 @@ export const accessConfigSchema = z.object({
   enabled: z.boolean(),
   policyIds: z.array(z.string()),
   name: z.string(),
-  sessionDuration: z.string()
+  sessionDuration: z.string(),
+  // Identity provider IDs allowed for the app. Empty = all IdPs accepted.
+  allowedIdps: z.array(z.string())
 });
 
 export const dockerTunnelConfigSchema = z.object({

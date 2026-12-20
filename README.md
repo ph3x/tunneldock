@@ -89,6 +89,7 @@ Cloudflare Access (optional, but on by default):
 - `TUNNELDOCK_ACCESS_DEFAULT`: Protect every published container with Cloudflare Access unless it opts out (default: `true`)
 - `CF_ACCESS_POLICY_IDS`: Comma-separated IDs of existing reusable Access policies to attach to each Access application. Without it (and without the `tunneldock.access.policies` label) a container with Access enabled is **not published at all**.
 - `CF_ACCESS_SESSION_DURATION`: Access session duration (default: `24h`)
+- `CF_ACCESS_ALLOWED_IDPS`: Comma-separated identity provider IDs allowed for every Access application TunnelDock manages (e.g. only Google). If set, "Accept all available identity providers" is off. If empty, all identity providers are accepted. See [Finding identity provider IDs](#finding-identity-provider-ids).
 - `CF_ACCESS_TEAM_NAME`: Your Zero Trust team name (`<team>` in `<team>.cloudflareaccess.com`). If set, the ingress rule also gets `originRequest.access` so cloudflared itself rejects requests without a valid Access token.
 
 ## Configuration
@@ -122,11 +123,24 @@ For every published hostname TunnelDock creates a self-hosted Access application
 - `tunneldock.access.policies`: Comma-separated reusable policy IDs, overrides `CF_ACCESS_POLICY_IDS`
 - `tunneldock.access.name`: Name of the Access application (default: container name)
 - `tunneldock.access.sessionDuration`: Overrides `CF_ACCESS_SESSION_DURATION`
+- `tunneldock.access.idps`: Comma-separated identity provider IDs, overrides `CF_ACCESS_ALLOWED_IDPS`
 
 Behaviour:
 - **Fail closed:** the Access application is created first, then the ingress rule and DNS record. If the Access application can't be created, the container is not published.
 - When a container stops, its DNS record and ingress rule are removed first, then its Access application.
 - If a hostname is already protected by an Access application TunnelDock did not create, that application is left untouched; TunnelDock only reads its audience tag. TunnelDock remembers the applications it created in `data/tunneldock.json`. If that file is lost, its own applications look foreign and have to be deleted manually.
+
+Applications TunnelDock created are updated on every sync (TunnelDock start or container start), so changed settings such as `CF_ACCESS_ALLOWED_IDPS` reach existing applications after a TunnelDock restart.
+
+#### Finding identity provider IDs
+
+```sh
+set -a; . ./.env; set +a
+curl -s "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/access/identity_providers" \
+  -H "Authorization: Bearer $CF_API_TOKEN" | jq '.result[] | {id, name, type}'
+```
+
+Put the `id` of the provider (e.g. the one with `"type": "google"`) into `CF_ACCESS_ALLOWED_IDPS`. This lookup needs the account permission *Access: Organizations, Identity Providers, and Groups: Read* (or *Access: Identity Providers: Read*); TunnelDock itself doesn't call this endpoint. Alternatively copy the ID from the Zero Trust dashboard (Settings → Authentication → Login methods).
 
 Example container labels:
 ```yaml
