@@ -104,7 +104,8 @@ export const dockerAccessLabelSchema = z.object({
   policies: z.array(z.string()).optional(),
   name: z.string().optional(),
   sessionDuration: z.string().optional(),
-  idps: z.array(z.string()).optional()
+  idps: z.array(z.string()).optional(),
+  instantAuth: z.boolean().optional()
 });
 
 export const dockerLabelConfigSchema = z.object({
@@ -122,7 +123,10 @@ export const accessConfigSchema = z.object({
   name: z.string(),
   sessionDuration: z.string(),
   // Identity provider IDs allowed for the app. Empty = all IdPs accepted.
-  allowedIdps: z.array(z.string())
+  allowedIdps: z.array(z.string()),
+  // "Apply instant authentication" (auto_redirect_to_identity). Only
+  // possible with exactly one allowed IdP.
+  instantAuth: z.boolean()
 });
 
 export const dockerTunnelConfigSchema = z.object({

@@ -90,6 +90,7 @@ Cloudflare Access (optional, but on by default):
 - `CF_ACCESS_POLICY_IDS`: Comma-separated IDs of existing reusable Access policies to attach to each Access application. Without it (and without the `tunneldock.access.policies` label) a container with Access enabled is **not published at all**.
 - `CF_ACCESS_SESSION_DURATION`: Access session duration (default: `24h`)
 - `CF_ACCESS_ALLOWED_IDPS`: Comma-separated identity provider IDs allowed for every Access application TunnelDock manages (e.g. only Google). If set, "Accept all available identity providers" is off. If empty, all identity providers are accepted. See [Finding identity provider IDs](#finding-identity-provider-ids).
+- `CF_ACCESS_INSTANT_AUTH`: "Apply instant authentication" (skip the identity provider selection page). Default: on when exactly one identity provider is allowed, otherwise off. Cloudflare only allows it with exactly one identity provider, so `true` with zero or several providers is ignored with a warning.
 - `CF_ACCESS_TEAM_NAME`: Your Zero Trust team name (`<team>` in `<team>.cloudflareaccess.com`). If set, the ingress rule also gets `originRequest.access` so cloudflared itself rejects requests without a valid Access token.
 
 ## Configuration
@@ -124,6 +125,7 @@ For every published hostname TunnelDock creates a self-hosted Access application
 - `tunneldock.access.name`: Name of the Access application (default: container name)
 - `tunneldock.access.sessionDuration`: Overrides `CF_ACCESS_SESSION_DURATION`
 - `tunneldock.access.idps`: Comma-separated identity provider IDs, overrides `CF_ACCESS_ALLOWED_IDPS`
+- `tunneldock.access.instantAuth`: `true`/`false`, overrides `CF_ACCESS_INSTANT_AUTH`
 
 Behaviour:
 - **Fail closed:** the Access application is created first, then the ingress rule and DNS record. If the Access application can't be created, the container is not published.
